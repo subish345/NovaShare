@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     sync::{
@@ -43,6 +44,18 @@ pub struct ShareState {
     shutdown: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
 
+#[derive(Default)]
+pub struct DownloadState {
+    pending: Mutex<HashMap<String, PendingDownload>>,
+}
+
+#[derive(Clone)]
+struct PendingDownload {
+    temporary_path: PathBuf,
+    file_name: String,
+    bytes_written: u64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareSummary {
@@ -55,6 +68,14 @@ pub struct ReceivedFile {
     pub file_name: String,
     pub bytes_written: u64,
     pub save_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadSummary {
+    pub download_id: String,
+    pub file_name: String,
+    pub bytes_written: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -260,11 +281,11 @@ async fn download_file(
     Ok(response)
 }
 
-pub async fn receive_share(
+pub async fn download_share(
     invite_text: String,
-    destination: String,
     app: AppHandle,
-) -> Result<ReceivedFile, String> {
+    state: &DownloadState,
+) -> Result<DownloadSummary, String> {
     let invite = parse_invite(&invite_text)?;
     let certificate_der = URL_SAFE_NO_PAD
         .decode(&invite.certificate_der)
@@ -277,6 +298,7 @@ pub async fn receive_share(
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(30 * 60))
             .add_root_certificate(
                 Certificate::from_der(&certificate_der)
@@ -298,10 +320,23 @@ pub async fn receive_share(
                 response = Some(reply);
                 break;
             }
-            Err(error) => last_error = format!("Could not connect to the sender: {error}"),
+            Err(error) => {
+                let detail = if error.is_timeout() {
+                    "timed out".to_owned()
+                } else if error.is_connect() {
+                    "could not connect".to_owned()
+                } else {
+                    "failed".to_owned()
+                };
+                last_error = format!("Connection to {address} {detail}.");
+            }
         }
     }
-    let response = response.ok_or(last_error)?;
+    let response = response.ok_or_else(|| {
+        format!(
+            "Could not reach the sender. Check that both devices are on the same local network and that the sender firewall allows NovaShare. {last_error}"
+        )
+    })?;
     if !response.status().is_success() {
         return Err(match response.status() {
             StatusCode::GONE => "This invite has already been used.".to_owned(),
@@ -377,13 +412,85 @@ pub async fn receive_share(
         return Err(error);
     }
 
-    copy_to_selected_file(&app, &destination, &temporary_path).await?;
-    let _ = fs::remove_file(&temporary_path).await;
-    Ok(ReceivedFile {
+    let download_id = Uuid::new_v4().to_string();
+    let pending = PendingDownload {
+        temporary_path: temporary_path.clone(),
+        file_name: safe_name.clone(),
+        bytes_written,
+    };
+    let registered = {
+        state
+            .pending
+            .lock()
+            .map(|mut downloads| downloads.insert(download_id.clone(), pending))
+            .is_ok()
+    };
+    if !registered {
+        let _ = fs::remove_file(&temporary_path).await;
+        return Err("NovaShare's download state is unavailable.".to_owned());
+    }
+    Ok(DownloadSummary {
+        download_id,
         file_name: safe_name,
         bytes_written,
+    })
+}
+
+pub async fn save_received_file(
+    download_id: String,
+    destination: String,
+    app: AppHandle,
+    state: &DownloadState,
+) -> Result<ReceivedFile, String> {
+    let pending = state
+        .pending
+        .lock()
+        .map_err(|_| "NovaShare's download state is unavailable.".to_owned())?
+        .get(&download_id)
+        .cloned()
+        .ok_or_else(|| {
+            "This verified download is no longer available. Receive it again.".to_owned()
+        })?;
+    copy_to_selected_file(&app, &destination, &pending.temporary_path).await?;
+    state
+        .pending
+        .lock()
+        .map_err(|_| "NovaShare's download state is unavailable.".to_owned())?
+        .remove(&download_id);
+    let _ = fs::remove_file(&pending.temporary_path).await;
+    Ok(ReceivedFile {
+        file_name: pending.file_name,
+        bytes_written: pending.bytes_written,
         save_path: destination,
     })
+}
+
+pub async fn cancel_download(download_id: String, state: &DownloadState) -> Result<(), String> {
+    let pending = state
+        .pending
+        .lock()
+        .map_err(|_| "NovaShare's download state is unavailable.".to_owned())?
+        .remove(&download_id);
+    if let Some(pending) = pending {
+        let _ = fs::remove_file(pending.temporary_path).await;
+    }
+    Ok(())
+}
+
+pub fn cleanup_stale_downloads(app: &AppHandle) {
+    let Ok(cache_dir) = app.path().app_cache_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("novashare-") && name.ends_with(".partial") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn parse_invite(text: &str) -> Result<ShareInvite, String> {
@@ -428,12 +535,17 @@ fn lan_ipv4_addresses() -> Result<Vec<Ipv4Addr>, String> {
             _ => None,
         })
         .collect();
-    addresses.sort_unstable();
-    addresses.dedup();
+    addresses = prioritize_private_addresses(addresses);
     if addresses.is_empty() {
         return Err("No local IPv4 network address was found. Connect both devices to the same network and try again.".to_owned());
     }
     Ok(addresses)
+}
+
+fn prioritize_private_addresses(mut addresses: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    addresses.sort_unstable_by_key(|address| (!address.is_private(), u32::from(*address)));
+    addresses.dedup();
+    addresses
 }
 
 async fn hash_file(app: &AppHandle, path: &str) -> Result<String, String> {
@@ -516,5 +628,30 @@ fn safe_file_name(name: &str) -> String {
         "received-file".to_owned()
     } else {
         cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prioritize_private_addresses;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn private_lan_addresses_are_tried_before_overlay_addresses() {
+        let addresses = prioritize_private_addresses(vec![
+            Ipv4Addr::new(100, 124, 167, 60),
+            Ipv4Addr::new(192, 168, 1, 39),
+            Ipv4Addr::new(10, 0, 0, 12),
+            Ipv4Addr::new(192, 168, 1, 39),
+        ]);
+
+        assert_eq!(
+            addresses,
+            vec![
+                Ipv4Addr::new(10, 0, 0, 12),
+                Ipv4Addr::new(192, 168, 1, 39),
+                Ipv4Addr::new(100, 124, 167, 60),
+            ]
+        );
     }
 }

@@ -1,8 +1,10 @@
 # NOVA / NovaShare
 
-NOVA is a cross-platform private device ecosystem for secure sharing and authorized remote access. This repository now includes **NovaShare 0.1**, a working MVP for sending one file directly to another NovaShare device on the same IPv4 network.
+NOVA is a cross-platform private device ecosystem for secure sharing and authorized remote access. This repository now includes **NovaShare 0.1.1**, a working MVP for sending one file directly to another NovaShare device on the same IPv4 network.
 
 Downloads are available for Linux, Windows, and Android.
+
+The supplied NovaShare mark is used for the desktop and Android app icons. The Android launcher icon uses a white adaptive background to match the asset sheet.
 
 ## Download a published build
 
@@ -11,8 +13,8 @@ Open the [NovaShare releases page](https://github.com/subish345/NovaShare/releas
 The GitHub Actions workflow builds on pushes to `main`, pull requests, and manual runs. To publish public downloads, update the version in the root `Cargo.toml`, `apps/nova-desktop/package.json` and lockfile, and `apps/nova-desktop/src-tauri/tauri.conf.json`. Commit and push those changes, then create and push a matching version tag. For example:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 The tag must match the app version. Actions builds all three platforms and attaches their files to a GitHub Release. Push a new version tag the same way for each update. Existing installations do not update themselves yet; they can download and install the new release manually.
@@ -78,6 +80,10 @@ For a live desktop preview, run `npm run tauri dev` from `apps/nova-desktop`. Fo
 4. On the receiving device, paste the invite, choose a save folder, and receive the file.
 
 An invite expires after 15 minutes and allows one download attempt. The receiver uses the exact TLS certificate carried in the invite and checks the received size and SHA-256 digest before opening the destination selected in the native save dialog.
+
+### Connection troubleshooting
+
+Both devices need a local network that allows device-to-device traffic. Guest Wi-Fi and client-isolation settings can block transfers even when both devices show the same network name. A firewall on the sending device can also block NovaShare's temporary inbound TCP connection. Allow NovaShare on a trusted private network and check the receiver's connection message if a transfer times out.
 
 This early release does not include cloud accounts, device pairing, automatic peer discovery, relay support, multi-file transfers, or remote control. It binds a temporary listener to the sender's network interfaces when a share starts, so use a trusted network and only pass an invite to its intended recipient. The local transfer protocol has not had a security review and is not a production-security claim.
 

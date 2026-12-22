@@ -6,6 +6,7 @@ const byId = (id) => document.getElementById(id);
 const toast = byId("toast");
 let selectedDirectory = null;
 let activeShare = false;
+let pendingDownload = null;
 let toastTimer;
 const isAndroid = /Android/i.test(navigator.userAgent);
 
@@ -111,8 +112,13 @@ byId("receive-file").addEventListener("click", async () => {
     return;
   }
   const button = byId("receive-file");
-  setBusy(button, true, "Connecting securely…");
+  setBusy(button, true, pendingDownload ? "Preparing save…" : "Downloading securely…");
   try {
+    if (pendingDownload && pendingDownload.invite !== invite) {
+      await invoke("cancel_download", { downloadId: pendingDownload.downloadId });
+      pendingDownload = null;
+    }
+    setBusy(button, true, pendingDownload ? "Choose save location…" : "Downloading securely…");
     const suggestedName = readInviteFileName(invite);
     if (!suggestedName) {
       notify("The invite is not valid. Copy it again from the sending device.", "error");
@@ -126,16 +132,30 @@ byId("receive-file").addEventListener("click", async () => {
     const defaultPath = !isAndroid && selectedDirectory
       ? `${selectedDirectory.replace(/[\\/]$/, "")}${separator}${defaultName}`
       : defaultName;
+    if (!pendingDownload) {
+      const downloaded = await invoke("download_share", { invite });
+      pendingDownload = { ...downloaded, invite };
+    }
+    setBusy(button, true, "Choose save location…");
     const destination = await save({ defaultPath, title: "Save received file" });
-    if (!destination) return;
-    const result = await invoke("receive_share", { invite, destination });
+    if (!destination) {
+      notify("The file is verified. Tap Save verified file to choose a location.");
+      return;
+    }
+    const result = await invoke("save_received_file", {
+      downloadId: pendingDownload.downloadId,
+      destination,
+    });
+    pendingDownload = null;
     byId("invite-input").value = "";
     notify(`Received ${result.fileName} (${formatBytes(result.bytesWritten)}).`);
   } catch (error) {
     notify(errorMessage(error), "error");
   } finally {
     setBusy(button, false);
-    button.querySelector("span:first-child").textContent = "Receive file";
+    button.querySelector("span:first-child").textContent = pendingDownload
+      ? "Save verified file"
+      : "Receive file";
   }
 });
 

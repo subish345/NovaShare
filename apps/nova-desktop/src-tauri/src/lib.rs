@@ -2,7 +2,7 @@ mod transfer;
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
-use transfer::{ShareState, ShareSummary};
+use transfer::{DownloadState, DownloadSummary, ShareState, ShareSummary};
 
 #[tauri::command]
 async fn start_share(
@@ -20,18 +20,36 @@ async fn stop_share(state: State<'_, ShareState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn receive_share(
+async fn download_share(
     app: AppHandle,
     invite: String,
+    state: State<'_, DownloadState>,
+) -> Result<DownloadSummary, String> {
+    transfer::download_share(invite, app, state.inner()).await
+}
+
+#[tauri::command]
+async fn save_received_file(
+    app: AppHandle,
+    download_id: String,
     destination: String,
+    state: State<'_, DownloadState>,
 ) -> Result<ReceivedSummary, String> {
-    transfer::receive_share(invite, destination, app)
+    transfer::save_received_file(download_id, destination, app, state.inner())
         .await
         .map(|received| ReceivedSummary {
             file_name: received.file_name,
             bytes_written: received.bytes_written,
             save_path: received.save_path,
         })
+}
+
+#[tauri::command]
+async fn cancel_download(
+    download_id: String,
+    state: State<'_, DownloadState>,
+) -> Result<(), String> {
+    transfer::cancel_download(download_id, state.inner()).await
 }
 
 #[tauri::command]
@@ -57,11 +75,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            transfer::cleanup_stale_downloads(app.handle());
+            Ok(())
+        })
         .manage(ShareState::default())
+        .manage(DownloadState::default())
         .invoke_handler(tauri::generate_handler![
             start_share,
             stop_share,
-            receive_share,
+            download_share,
+            save_received_file,
+            cancel_download,
             default_download_directory
         ])
         .run(tauri::generate_context!())
