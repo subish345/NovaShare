@@ -115,12 +115,25 @@ jobs:
           fi
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v6
       - name: Install JavaScript dependencies
         working-directory: apps/nova-desktop
         run: npm ci
       - name: Build sideload APK
         working-directory: apps/nova-desktop
-        run: npm run tauri android build -- --debug --apk --target aarch64
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if npm run tauri android build -- --debug --apk --target aarch64; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Android build failed after three attempts."
+              exit 1
+            fi
+            echo "Android build failed; retrying after a short wait ($attempt/3)."
+            sleep $((attempt * 20))
+          done
       - name: Collect Android APK
         run: |
           mkdir -p release-assets
