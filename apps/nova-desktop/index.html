@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#090d17" />
+    <title>NovaShare</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#home" aria-label="NovaShare home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="brand-name">nova<span>share</span></span>
+        </a>
+        <div class="side-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a class="nav-item active" href="#home"><span class="nav-icon">◫</span>Overview</a>
+          <a class="nav-item" href="#send"><span class="nav-icon">↗</span>Send files</a>
+          <a class="nav-item" href="#receive"><span class="nav-icon">↙</span>Receive files</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="network-card">
+            <span class="network-indicator"></span>
+            <div><strong>Local network</strong><small>Private transfer mode</small></div>
+          </div>
+          <div class="build-label"><span class="build-dot"></span> NOVA · EARLY ACCESS</div>
+        </div>
+      </aside>
+
+      <main class="content" id="home">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Workspace</span><b>/</b><strong>Overview</strong></div>
+          <button id="help-button" class="icon-button" type="button" aria-label="About NovaShare" title="About NovaShare">?</button>
+        </header>
+
+        <section class="welcome-section">
+          <div class="eyebrow"><span class="eyebrow-line"></span> YOUR FILES, YOUR NETWORK</div>
+          <h1>Move things <em>privately.</em></h1>
+          <p class="welcome-copy">Send a file directly between devices on the same network. No account, cloud upload, or relay required.</p>
+        </section>
+
+        <section class="action-grid" aria-label="File sharing actions">
+          <article class="action-card send-card" id="send">
+            <div class="card-topline"><div class="action-icon send-icon"><span>↗</span></div><span class="step-label">01 / SEND</span></div>
+            <h2>Send a file</h2>
+            <p>Choose one file and create a private, one-time invite for another NovaShare device.</p>
+            <button id="choose-file" class="primary-button" type="button"><span>Choose a file</span><span class="button-arrow">↗</span></button>
+            <div id="share-result" class="share-result hidden" aria-live="polite">
+              <div class="share-result-head"><span class="live-dot"></span><span>INVITE READY</span><button id="stop-share" class="text-button danger-text" type="button">Stop</button></div>
+              <div id="shared-file-name" class="shared-file-name"></div>
+              <p class="invite-help">Send this invite to the other device over a channel you trust. It works once and expires after 15 minutes.</p>
+              <div class="invite-box"><code id="invite-text"></code></div>
+              <button id="copy-invite" class="secondary-button" type="button">Copy invite <span>⧉</span></button>
+            </div>
+          </article>
+
+          <article class="action-card receive-card" id="receive">
+            <div class="card-topline"><div class="action-icon receive-icon"><span>↙</span></div><span class="step-label">02 / RECEIVE</span></div>
+            <h2>Receive a file</h2>
+            <p>Paste a NovaShare invite. The sender’s certificate is pinned from the invite before the encrypted transfer begins.</p>
+            <label class="field-label" for="invite-input">SHARE INVITE</label>
+            <textarea id="invite-input" rows="4" spellcheck="false" placeholder="Paste the NOVA1 invite here"></textarea>
+            <div class="download-location"><div><span class="location-label">SAVE TO</span><strong id="download-dir">Downloads folder</strong></div><button id="choose-folder" class="text-button" type="button">Change</button></div>
+            <button id="receive-file" class="primary-button receive-button" type="button"><span>Receive file</span><span class="button-arrow">↙</span></button>
+          </article>
+        </section>
+
+        <section class="trust-strip">
+          <div class="trust-lock">⌑</div>
+          <div><strong>Encrypted in transit</strong><span>Each invite carries a one-time token and the sender’s exact TLS certificate.</span></div>
+          <div class="trust-divider"></div>
+          <div><strong>One file, one transfer</strong><span>The sender controls the file and can stop sharing at any time.</span></div>
+        </section>
+
+        <footer class="footer"><span>NovaShare <b>0.1.0</b></span><span>Local network sharing · No cloud storage</span></footer>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <dialog id="about-dialog" class="about-dialog">
+      <button id="close-about" class="dialog-close" aria-label="Close" type="button">×</button>
+      <div class="brand-mark dialog-mark" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="eyebrow">NOVA SHARE · 0.1.0</div>
+      <h2>Private by design.</h2>
+      <p>This early release transfers one selected file directly over your local network using TLS with the certificate carried in a one-time invite. It does not include cloud accounts, device pairing, or remote control.</p>
+      <p class="dialog-note">Only share an invite with the intended recipient. Keep both devices on a trusted network.</p>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

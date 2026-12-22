@@ -1,0 +1,170 @@
+name: Build and publish NovaShare downloads
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux installers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/nova-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            build-essential curl file libayatana-appindicator3-dev \
+            libssl-dev librsvg2-dev libwebkit2gtk-4.1-dev patchelf rpm
+      - name: Install JavaScript dependencies
+        working-directory: apps/nova-desktop
+        run: npm ci
+      - name: Build Linux packages
+        working-directory: apps/nova-desktop
+        run: npm run tauri build
+      - name: Collect Linux installers
+        run: |
+          mkdir -p release-assets
+          find target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            -exec cp {} release-assets/ \;
+          test -n "$(find release-assets -type f -print -quit)"
+          ls -lh release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows installers
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/nova-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Install JavaScript dependencies
+        working-directory: apps/nova-desktop
+        run: npm ci
+      - name: Build Windows packages
+        working-directory: apps/nova-desktop
+        run: npm run tauri build
+      - name: Collect Windows installers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $files = Get-ChildItem target/release/bundle -Recurse -File |
+            Where-Object { $_.Extension -in @('.msi', '.exe') }
+          if ($files.Count -eq 0) { throw 'No MSI or NSIS installer was generated.' }
+          $files | ForEach-Object { Copy-Item $_.FullName release-assets/ }
+          Get-ChildItem release-assets | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android ARM64 APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/nova-desktop/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager --install "platforms;android-37" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Install JavaScript dependencies
+        working-directory: apps/nova-desktop
+        run: npm ci
+      - name: Build sideload APK
+        working-directory: apps/nova-desktop
+        run: npm run tauri android build -- --debug --apk --target aarch64
+      - name: Collect Android APK
+        run: |
+          mkdir -p release-assets
+          apk="$(find apps/nova-desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" release-assets/NovaShare-Android-arm64-debug.apk
+          ls -lh release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release tag matches the app version
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import tomllib
+
+          package = json.loads(pathlib.Path("apps/nova-desktop/package.json").read_text())
+          tauri = json.loads(pathlib.Path("apps/nova-desktop/src-tauri/tauri.conf.json").read_text())
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
+          versions = {
+              "package.json": package["version"],
+              "tauri.conf.json": tauri["version"],
+              "Cargo.toml": cargo["workspace"]["package"]["version"],
+          }
+          tag = os.environ["GITHUB_REF_NAME"]
+          if len(set(versions.values())) != 1 or tag != f"v{package['version']}":
+              raise SystemExit(f"Release tag/version mismatch: tag={tag}, versions={versions}")
+          print(f"Publishing NovaShare {package['version']}")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

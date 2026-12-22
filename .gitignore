@@ -1,0 +1,9 @@
+/target/
+**/node_modules/
+**/dist/
+**/.gradle/
+**/build/
+/.env
+/.env.*
+!/.env.example
+*.log

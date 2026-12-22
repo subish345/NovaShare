@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/nova-core",
+    "crates/nova-identity",
+    "crates/nova-protocol",
+    "apps/nova-desktop/src-tauri",
+]
+default-members = [
+    "crates/nova-core",
+    "crates/nova-identity",
+    "crates/nova-protocol",
+    "apps/nova-desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"
